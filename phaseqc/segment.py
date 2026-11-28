@@ -1,64 +1,84 @@
-"""Fixed, unretrained foreground segmenters (cell vs. background).
+"""Fixed, unretrained segmenters: the downstream tools the clean-up should help.
 
-These are the *downstream tools* whose accuracy the clean-up is meant to
-improve. They are deliberately fixed: the same settings run on raw and on
-cleaned images, on every dataset, so any difference comes from the input.
+The same settings run on raw and on cleaned images and on every dataset, so any
+difference comes from the input. All operate on working-scale images
+(:mod:`phaseqc.scale`), so their pixel sizes mean the same micrometres
+everywhere.
 
-* ``threshold``: the simplest possible tool. Pixels whose brightness differs
-  strongly from the background (darker cell bodies or brighter halos) count as
-  cell; "strongly" is chosen per image by Otsu's method. On raw phase contrast
-  this counts the halo as cell, which is exactly the failure clean-up targets.
-* ``local_contrast``: the core of PHANTAST (Jaccard et al. 2014), a published
-  confluence tool. Cells are textured and background is smooth, so a pixel is
-  cell if the local standard deviation divided by the local mean exceeds a
-  threshold. PHANTAST's own halo correction is *not* included, so this measures
-  what our clean-up adds to the uncorrected method.
-
-Both fill small holes and drop specks smaller than ``min_area`` pixels.
+* ``threshold``: the simplest tool. A pixel is cell if its brightness differs
+  from the background level (darker cell body *or* brighter halo) by more than
+  an Otsu-chosen amount.
+* ``local_contrast``: the core of PHANTAST (Jaccard et al., Biotechnol. Bioeng.
+  2014), a published confluence tool. Cells are textured, substrate is smooth:
+  a pixel is cell if local standard deviation / local mean exceeds ``epsilon``.
+  PHANTAST's own halo correction is not included, so this measures what our
+  clean-up adds to the uncorrected method.
+* ``cellpose``: Cellpose 3 ``cyto3`` (Stringer & Pachitariu, Nat. Methods
+  2025), a deep-learning generalist. It was trained on many datasets including
+  LIVECell, so LIVECell is in-distribution for it and Glioma C6 is not. It also
+  returns individual cells, which we use for counting.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import lru_cache
 
 import cv2
 import numpy as np
 from skimage.filters import threshold_otsu
 from skimage.morphology import remove_small_holes, remove_small_objects
 
+from phaseqc.cleanup import background_level
+
 _EPS = 1e-6
+MIN_AREA_PX = 30  # ~46 um^2 at the working scale: smaller than any cell, larger than dust specks
 
 
-def _tidy(mask: np.ndarray, min_area: int) -> np.ndarray:
-    """Fill holes and remove specks smaller than ``min_area`` pixels."""
+def _tidy(mask: np.ndarray, min_area: int = MIN_AREA_PX) -> np.ndarray:
+    """Fill small holes and drop specks smaller than ``min_area`` pixels."""
     mask = remove_small_holes(mask, max_size=min_area * 4)
     return remove_small_objects(mask, max_size=min_area)
 
 
-def threshold(img: np.ndarray, smooth_sigma: float = 2.0, min_area: int = 50) -> np.ndarray:
-    """Otsu threshold on the smoothed absolute deviation from the median background."""
-    background = float(np.median(img))
-    deviation = cv2.GaussianBlur(np.abs(img - background), (0, 0), sigmaX=smooth_sigma)
+def threshold(img: np.ndarray, smooth_sigma: float = 2.0) -> np.ndarray:
+    """Otsu threshold on the smoothed absolute deviation from the background level."""
+    deviation = cv2.GaussianBlur(np.abs(img - background_level(img)), (0, 0), sigmaX=smooth_sigma)
     if float(deviation.max() - deviation.min()) < _EPS:
         return np.zeros(img.shape, bool)
-    return _tidy(deviation > threshold_otsu(deviation), min_area)
+    return _tidy(deviation > threshold_otsu(deviation))
 
 
-def local_contrast(
-    img: np.ndarray, sigma: float = 1.4, epsilon: float = 0.06, min_area: int = 50
-) -> np.ndarray:
-    """PHANTAST-style local contrast: ``std / mean`` in a Gaussian window above ``epsilon``.
-
-    Defaults follow Jaccard et al. 2014 (sigma ~1.4 px, epsilon ~0.06).
-    """
+def local_contrast(img: np.ndarray, sigma: float = 1.4, epsilon: float = 0.06) -> np.ndarray:
+    """PHANTAST-style local contrast, defaults from Jaccard et al. 2014 (their images ~1 um/px)."""
     mean = cv2.GaussianBlur(img, (0, 0), sigmaX=sigma)
     mean_sq = cv2.GaussianBlur(img * img, (0, 0), sigmaX=sigma)
     std = np.sqrt(np.maximum(mean_sq - mean * mean, 0.0))
-    contrast = std / np.maximum(mean, _EPS)
-    return _tidy(contrast > epsilon, min_area)
+    return _tidy(std / np.maximum(mean, _EPS) > epsilon)
+
+
+@lru_cache(maxsize=1)
+def _cellpose_model():
+    try:
+        from cellpose import models
+    except ImportError as exc:  # pragma: no cover - optional dependency
+        raise ImportError("the cellpose segmenter needs `pip install phaseqc[cellpose]`") from exc
+    return models.Cellpose(gpu=False, model_type="cyto3")
+
+
+def cellpose_labels(img: np.ndarray) -> np.ndarray:
+    """Cellpose cyto3 instance labels (0 = background, 1..N = cells), automatic cell size."""
+    masks, *_ = _cellpose_model().eval(img, channels=[0, 0], diameter=None)
+    return np.asarray(masks, dtype=np.int32)
+
+
+def cellpose(img: np.ndarray) -> np.ndarray:
+    return cellpose_labels(img) > 0
 
 
 SEGMENTERS: dict[str, Callable[[np.ndarray], np.ndarray]] = {
     "threshold": threshold,
     "local_contrast": local_contrast,
+    "cellpose": cellpose,
 }
+FAST_SEGMENTERS = ("threshold", "local_contrast")

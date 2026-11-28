@@ -1,41 +1,54 @@
-"""Command-line entry point: ``phaseqc <command>`` (or ``python -m phaseqc``)."""
+"""Command-line entry point: ``phaseqc <command>`` (or ``python -m phaseqc``).
+
+Commands for lab use: ``analyze`` (a folder of your images -> confluence,
+counts, usability, growth curves). Commands for the evaluation: ``eval``,
+``inspect``, ``tune``, ``counts``, ``usability-eval``, ``export-web``.
+"""
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-from phaseqc.cleanup import CleanupParams, clean
+from phaseqc.cleanup import METHODS, CleanupParams, clean
 from phaseqc.datasets import available_datasets, load_dataset
 from phaseqc.evaluate import evaluate, summarize, summary_markdown, write_results
-from phaseqc.segment import SEGMENTERS
+from phaseqc.scale import mask_to_working_scale, to_working_scale
+from phaseqc.segment import FAST_SEGMENTERS, SEGMENTERS
 
 
-def _params_from_args(a: argparse.Namespace) -> CleanupParams:
+def params_from_args(a: argparse.Namespace) -> CleanupParams:
     return CleanupParams(
-        illumination_sigma=a.illumination_sigma,
-        halo_sigma_inner=a.halo_sigma_inner,
-        halo_sigma_outer=a.halo_sigma_outer,
-        halo_strength=a.halo_strength,
+        method=a.method,
+        illumination_um=a.illumination_um,
+        halo_um=a.halo_um,
+        strength=a.strength,
+        smoothness=a.smoothness,
+        iterations=a.iterations,
     )
 
 
-def _add_cleanup_args(p: argparse.ArgumentParser) -> None:
+def add_cleanup_args(p: argparse.ArgumentParser) -> None:
     d = CleanupParams()
-    g = p.add_argument_group("clean-up settings (pixels)")
-    g.add_argument("--illumination-sigma", type=float, default=d.illumination_sigma)
-    g.add_argument("--halo-sigma-inner", type=float, default=d.halo_sigma_inner)
-    g.add_argument("--halo-sigma-outer", type=float, default=d.halo_sigma_outer)
-    g.add_argument("--halo-strength", type=float, default=d.halo_strength)
+    g = p.add_argument_group("clean-up settings (micrometres)")
+    g.add_argument("--method", default=d.method, choices=METHODS)
+    g.add_argument("--illumination-um", type=float, default=d.illumination_um)
+    g.add_argument("--halo-um", type=float, default=d.halo_um)
+    g.add_argument("--strength", type=float, default=d.strength)
+    g.add_argument("--smoothness", type=float, default=d.smoothness)
+    g.add_argument("--iterations", type=int, default=d.iterations)
 
 
 def cmd_eval(a: argparse.Namespace) -> None:
-    params = _params_from_args(a)
-    rows = evaluate(a.datasets, a.segmenters, params, root=a.data_root, limit=a.limit, workers=a.workers)
+    params = params_from_args(a)
+    rows = evaluate(
+        a.datasets, a.segmenters, a.methods, params, root=a.data_root, limit=a.limit, workers=a.workers
+    )
     summary = summarize(rows, n_boot=a.n_boot)
     out = write_results(rows, summary, a.out, params, sys.argv)
     print(summary_markdown(summary))
@@ -48,29 +61,80 @@ def _to_u8(x: np.ndarray) -> np.ndarray:
 
 
 def cmd_inspect(a: argparse.Namespace) -> None:
-    """Save side-by-side panels: raw | cleaned | reference outline | each segmenter's mask."""
-    params = _params_from_args(a)
+    """Panels per image: raw | cleaned, reference outline yellow, segmenter outline magenta."""
+    params = params_from_args(a)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     for s in load_dataset(a.dataset, root=a.data_root, limit=a.n):
-        raw = s.load_image()
-        cleaned = clean(raw, params)
+        px = float(s.meta["pixel_size_um"])
+        raw = to_working_scale(s.load_image(), px)
+        ref = mask_to_working_scale(s.mask, px).astype(np.uint8)
         tiles = []
-        for img in (raw, cleaned):
+        for img in (raw, clean(raw, params)):
             tile = cv2.cvtColor(_to_u8(img), cv2.COLOR_GRAY2BGR)
-            contours, _ = cv2.findContours(s.mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-            cv2.drawContours(tile, contours, -1, (0, 255, 255), 1)
-            for name in a.segmenters:
-                pred = SEGMENTERS[name](img).astype(np.uint8)
-                c, _ = cv2.findContours(pred, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-                cv2.drawContours(tile, c, -1, (255, 0, 255), 1)
+            c_ref, _ = cv2.findContours(ref, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+            cv2.drawContours(tile, c_ref, -1, (0, 255, 255), 1)
+            pred = SEGMENTERS[a.segmenter](img).astype(np.uint8)
+            c_pred, _ = cv2.findContours(pred, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+            cv2.drawContours(tile, c_pred, -1, (255, 0, 255), 1)
             tiles.append(tile)
-        panel = np.hstack(tiles)
-        if panel.shape[1] > 2400:
-            f = 2400 / panel.shape[1]
-            panel = cv2.resize(panel, None, fx=f, fy=f, interpolation=cv2.INTER_AREA)
-        cv2.imwrite(str(out / f"{Path(s.name).stem}.png"), panel)
-    print(f"panels written to {out} (yellow = reference, magenta = segmenter; left raw, right cleaned)")
+        cv2.imwrite(str(out / f"{Path(s.name).stem}.png"), np.hstack(tiles))
+    print(f"panels written to {out}")
+
+
+def cmd_analyze(a: argparse.Namespace) -> None:
+    from phaseqc.analyze import analyze_folder, write_analysis
+
+    r = analyze_folder(
+        a.folder,
+        a.pixel_size,
+        segmenter=a.segmenter,
+        params=params_from_args(a),
+        count=a.count,
+        interval_h=a.interval_h,
+        target_confluence_pct=a.target,
+    )
+    out = write_analysis(r, a.out)
+    print(f"{r['n_images']} images ({r['n_usable']} usable) -> {out}")
+    for row in r["images"]:
+        flag = "" if row["usable"] else f"  [{row['problems']}]"
+        extra = f"  cells={row['cell_count']}" if "cell_count" in row else ""
+        print(
+            f"  {row['file']}: t={row['time_h']:.1f} h  confluence={row['confluence_pct']:.1f}%{extra}{flag}"
+        )
+    g = r["growth"]
+    if g and g["hours_after_last_frame_to_target"] is not None:
+        print(
+            f"forecast: {g['target_confluence_pct']:.0f}% confluence about {g['hours_after_last_frame_to_target']:.1f} h after the last frame"
+        )
+    elif g:
+        print(f"forecast: the fitted curve levels off below {g['target_confluence_pct']:.0f}%")
+
+
+def cmd_counts(a: argparse.Namespace) -> None:
+    from phaseqc.experiments import run_counts
+
+    s = run_counts(a.sources, params_from_args(a), a.out, root=a.data_root, workers=a.workers)
+    print(
+        json.dumps(
+            {k: {kk: vv for kk, vv in v.items() if kk != "growth"} for k, v in s["datasets"].items()},
+            indent=1,
+        )
+    )
+
+
+def cmd_usability(a: argparse.Namespace) -> None:
+    from phaseqc.experiments import run_usability
+
+    s = run_usability(a.out, root=a.data_root)
+    print(json.dumps(s, indent=1))
+
+
+def cmd_tune(a: argparse.Namespace) -> None:
+    from phaseqc.tune import tune
+
+    r = tune(a.dataset, root=a.data_root, workers=a.workers, out_dir=a.out)
+    print(f"best: {r['best']}  (raw {r['raw_mean_abs_error_pp']:.3f} pp)")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -80,23 +144,54 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = p.add_subparsers(dest="command", required=True)
 
-    e = sub.add_parser("eval", help="raw-vs-cleaned confluence evaluation")
+    e = sub.add_parser("eval", help="raw-vs-cleaned confluence evaluation on a benchmark dataset")
     e.add_argument("--datasets", nargs="+", required=True, choices=available_datasets())
-    e.add_argument("--segmenters", nargs="+", default=list(SEGMENTERS), choices=list(SEGMENTERS))
-    e.add_argument("--out", required=True, help="output folder for per_image.csv, summary.json, summary.md")
+    e.add_argument("--segmenters", nargs="+", default=list(FAST_SEGMENTERS), choices=list(SEGMENTERS))
+    e.add_argument(
+        "--methods", nargs="+", default=["restore"], choices=METHODS, help="clean-ups compared with raw"
+    )
+    e.add_argument("--out", required=True)
     e.add_argument("--limit", type=int, default=None, help="only the first N images per dataset")
     e.add_argument("--workers", type=int, default=1)
     e.add_argument("--n-boot", type=int, default=2000)
-    _add_cleanup_args(e)
+    add_cleanup_args(e)
     e.set_defaults(func=cmd_eval)
 
     i = sub.add_parser("inspect", help="save visual panels for a few images")
     i.add_argument("--dataset", required=True, choices=available_datasets())
-    i.add_argument("--segmenters", nargs="+", default=["threshold"], choices=list(SEGMENTERS))
+    i.add_argument("--segmenter", default="threshold", choices=list(SEGMENTERS))
     i.add_argument("--n", type=int, default=4)
     i.add_argument("--out", required=True)
-    _add_cleanup_args(i)
+    add_cleanup_args(i)
     i.set_defaults(func=cmd_inspect)
+
+    t = sub.add_parser("tune", help="grid-search restoration settings on the tuning split")
+    t.add_argument("--dataset", default="livecell-val", choices=available_datasets())
+    t.add_argument("--workers", type=int, default=8)
+    t.add_argument("--out", default="results/tuning")
+    t.set_defaults(func=cmd_tune)
+
+    an = sub.add_parser("analyze", help="analyse a folder of your own images")
+    an.add_argument("folder")
+    an.add_argument("--pixel-size", type=float, required=True, help="micrometres per pixel of your images")
+    an.add_argument("--out", required=True)
+    an.add_argument("--segmenter", default="local_contrast", choices=list(SEGMENTERS))
+    an.add_argument("--count", action="store_true", help="also count cells with Cellpose (slower)")
+    an.add_argument("--interval-h", type=float, default=None, help="hours between frames (else file times)")
+    an.add_argument("--target", type=float, default=80.0, help="confluence %% to forecast")
+    add_cleanup_args(an)
+    an.set_defaults(func=cmd_analyze)
+
+    c = sub.add_parser("counts", help="Cellpose counts raw vs cleaned against reference counts")
+    c.add_argument("--sources", nargs="+", default=["A172", "A549", "L929"], choices=["A172", "A549", "L929"])
+    c.add_argument("--out", required=True)
+    c.add_argument("--workers", type=int, default=6)
+    add_cleanup_args(c)
+    c.set_defaults(func=cmd_counts)
+
+    u = sub.add_parser("usability-eval", help="calibrate usability thresholds and test on synthetic defects")
+    u.add_argument("--out", required=True)
+    u.set_defaults(func=cmd_usability)
     return p
 
 

@@ -8,11 +8,20 @@ import cv2
 import numpy as np
 import pytest
 
-from phaseqc.cleanup import CleanupParams, clean, flatten_illumination, halo_response
+from phaseqc.cleanup import (
+    METHODS,
+    CleanupParams,
+    background_level,
+    clean,
+    flatten_illumination,
+    restore_thickness,
+    suppress_halo,
+)
 from phaseqc.datasets import LAYOUT, load_dataset, parse_livecell_name, polygons_to_mask
 from phaseqc.io import read_image, to_gray01
 from phaseqc.metrics import cluster_bootstrap, confluence, dice
-from phaseqc.segment import SEGMENTERS
+from phaseqc.scale import WORKING_UM_PER_PX, mask_to_working_scale, to_working_scale, um_to_px
+from phaseqc.segment import FAST_SEGMENTERS, SEGMENTERS
 
 
 def synthetic_phase_image(size: int = 256, gradient: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
@@ -51,35 +60,89 @@ def test_read_image_roundtrip(tmp_path):
 def test_flatten_removes_ramp():
     yy, xx = np.mgrid[:200, :200]
     ramp = (0.3 + 0.4 * xx / 200).astype(np.float32)
-    flat = flatten_illumination(ramp, sigma=30)
+    flat = flatten_illumination(ramp, sigma_px=30)
     centre = flat[50:150, 50:150]
     assert centre.std() < 0.1 * ramp[50:150, 50:150].std()
 
 
-def test_halo_response_peaks_on_ring():
+def model_phase_image(size: int = 256, radius: int = 50, halo_um: float = 6.0):
+    """An image generated from the linear phase-contrast model the restoration inverts.
+
+    A flat, slightly textured cell of optical thickness ~0.2 is high-pass filtered
+    (thickness minus its blur), giving a faded interior and a bright halo.
+    """
+    rng = np.random.default_rng(0)
+    yy, xx = np.mgrid[:size, :size]
+    cell = np.hypot(yy - size / 2, xx - size / 2) < radius
+    f = (cell * (0.2 + 0.02 * rng.normal(size=(size, size)))).astype(np.float32)
+    blur = cv2.GaussianBlur(f, (0, 0), um_to_px(halo_um))
+    img = 0.5 - (f - blur) + rng.normal(0, 0.005, f.shape).astype(np.float32)
+    return img.astype(np.float32), cell, f
+
+
+def test_restoration_recovers_model_thickness():
+    img, cell, f = model_phase_image()
+    thickness, _ = restore_thickness(img, um_to_px(6.0), smoothness=0.03, iterations=20)
+    assert thickness.min() >= 0
+    assert np.corrcoef(thickness.ravel(), f.ravel())[0, 1] > 0.95
+
+
+@pytest.mark.parametrize("ridge, min_dice", [(1e-4, 0.95), (1e-3, 0.7), (1e-2, 0.5)])
+def test_restore_fixes_threshold_on_model_image(ridge, min_dice):
+    """A weak ridge inverts the model almost perfectly; stronger ridges restore less but still help."""
+    img, cell, _ = model_phase_image()
+    out = clean(img, CleanupParams(method="restore", illumination_um=0, halo_um=6.0, ridge=ridge))
+    raw_dice = dice(SEGMENTERS["threshold"](img), cell)
+    assert raw_dice < 0.5  # shade-off defeats the raw threshold
+    assert dice(SEGMENTERS["threshold"](out), cell) > max(min_dice, raw_dice)
+    assert dice(SEGMENTERS["local_contrast"](out), cell) > dice(SEGMENTERS["local_contrast"](img), cell)
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_clean_methods_finite(method):
+    img, _ = synthetic_phase_image(gradient=0.3)
+    stages = clean(img, CleanupParams(method=method), return_stages=True)
+    out = stages["out"]
+    assert out.shape == img.shape and out.dtype == np.float32 and np.isfinite(out).all()
+    assert 0 <= out.min() and out.max() <= 1
+    if method == "restore":
+        assert "thickness" in stages
+
+
+def test_dehalo_reduces_ring():
     img, cell = synthetic_phase_image()
-    resp = halo_response(img, 1.0, 6.0)
+    out = suppress_halo(img, sigma_px=6.0, strength=1.0)
     ring = (~cell) & (cv2.dilate(cell.astype(np.uint8), np.ones((9, 9))) > 0)
-    assert resp[ring].mean() > 5 * resp[~ring].mean()
+    assert np.abs(out[ring] - 0.5).mean() < np.abs(img[ring] - 0.5).mean()
 
 
-def test_clean_is_finite_and_reduces_halo():
-    img, cell = synthetic_phase_image(gradient=0.3)
-    out = clean(img, CleanupParams())
-    assert out.shape == img.shape and np.isfinite(out).all()
-    assert out.min() >= 0 and out.max() <= 1
-    ring = (~cell) & (cv2.dilate(cell.astype(np.uint8), np.ones((9, 9))) > 0)
-    background = np.median(out)
-    assert np.abs(out[ring] - background).mean() < np.abs(img[ring] - np.median(img)).mean()
+def test_background_level_survives_high_confluence():
+    # 70% "cells": darker on average, with organelle texture at the scale of a few
+    # pixels (it survives the light smoothing); 30% bare substrate at 0.5.
+    rng = np.random.default_rng(0)
+    texture = cv2.GaussianBlur(rng.normal(size=(100, 100)).astype(np.float32), (0, 0), 2.0)
+    img = (0.35 + 0.6 * texture).astype(np.float32)
+    img[:, :30] = 0.5
+    assert background_level(img) == pytest.approx(0.5, abs=0.02)
 
 
-def test_clean_stages():
-    img, _ = synthetic_phase_image()
-    stages = clean(img, return_stages=True)
-    assert set(stages) == {"input", "flat", "halo", "out"}
+def test_params_validation():
+    with pytest.raises(ValueError):
+        CleanupParams(method="magic")
 
 
-@pytest.mark.parametrize("name", list(SEGMENTERS))
+def test_working_scale():
+    img = np.zeros((100, 200), np.float32)
+    assert to_working_scale(img, WORKING_UM_PER_PX).shape == (100, 200)
+    assert to_working_scale(img, WORKING_UM_PER_PX / 2).shape == (50, 100)
+    m = np.zeros((200, 200), bool)
+    m[:100] = True
+    assert confluence(mask_to_working_scale(m, WORKING_UM_PER_PX / 4)) == pytest.approx(0.5, abs=0.02)
+    with pytest.raises(ValueError):
+        to_working_scale(img, 0)
+
+
+@pytest.mark.parametrize("name", FAST_SEGMENTERS)
 def test_segmenters_find_the_cell(name):
     img, cell = synthetic_phase_image()
     rng = np.random.default_rng(0)
@@ -90,7 +153,8 @@ def test_segmenters_find_the_cell(name):
 
 
 def test_segmenters_blank_image():
-    for seg in SEGMENTERS.values():
+    for name in FAST_SEGMENTERS:
+        seg = SEGMENTERS[name]
         assert not seg(np.full((64, 64), 0.5, np.float32)).any()
 
 
@@ -140,5 +204,5 @@ def test_load_dataset_from_tiny_coco(tmp_path, monkeypatch):
     (s,) = list(load_dataset("evican-easy"))
     assert s.n_cells == 1  # the nucleus is not counted as a cell
     assert s.mask[:10, :10].all() and not s.mask[10:, 10:].any()
-    assert s.meta == {"cell_line": "HELA"}
+    assert s.meta == {"cell_line": "HELA", "pixel_size_um": 0.5}
     assert s.load_image().shape == (20, 30)

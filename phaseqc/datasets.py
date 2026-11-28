@@ -151,17 +151,33 @@ def parse_livecell_name(name: str) -> dict:
     }
 
 
+#: Pixel sizes in micrometres. Only LIVECell's is derived from published numbers
+#: (1.75 mm field over 1408 px). The rest are estimates, documented in
+#: docs/DATA.md: Glioma C6 from its 2592x1944 camera (2.2 um sensor pixels behind
+#: an assumed 0.5x adapter), cross-checked against annotated cell sizes; EVICAN
+#: images were resized by its authors, so only a rough dataset-wide value exists.
+PIXEL_SIZE_UM = {
+    "livecell": 1.243,
+    "glioma-10x": 0.44,
+    "glioma-20x": 0.22,
+    "evican": 0.5,
+}
+
+
 def _meta_for(source: str, name: str) -> tuple[dict, str]:
-    """Per-dataset metadata and the independence group for one file name."""
+    """Per-dataset metadata (including pixel size) and the independence group for one file."""
     stem = Path(name).stem
     if source == "livecell":
         meta = parse_livecell_name(name)
+        meta["pixel_size_um"] = PIXEL_SIZE_UM["livecell"]
         return meta, f"{meta['cell_type']}_{meta['well']}_{meta['position']}"
     if source == "glioma":
         parts = stem.split("_")  # e.g. spec_24h_10x_31
-        return {"time": parts[1], "magnification": parts[2]}, stem
+        meta = {"time": parts[1], "magnification": parts[2]}
+        meta["pixel_size_um"] = PIXEL_SIZE_UM[f"glioma-{parts[2]}"]
+        return meta, stem
     if source == "evican":
-        return {"cell_line": stem.split("_", 1)[1]}, stem
+        return {"cell_line": stem.split("_", 1)[1], "pixel_size_um": PIXEL_SIZE_UM["evican"]}, stem
     return {}, stem
 
 
