@@ -1,69 +1,39 @@
 # ---- Python ----
 __pycache__/
 *.py[cod]
-*$py.class
 *.egg-info/
-.eggs/
 build/
 dist/
-
-# ---- Virtual environments ----
 .venv/
 venv/
-env/
-ENV/
-
-# ---- Notebooks / IDE / OS ----
-.ipynb_checkpoints/
 .pytest_cache/
 .ruff_cache/
+.ipynb_checkpoints/
+
+# ---- IDE / OS ----
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
 
-# ---- Project-internal docs (not part of the public repo) ----
+# ---- Project-internal notes (not part of the public repo) ----
 CLAUDE.md
 prompts/
-# Presentation/video scripts, in any of the names they get saved under.
-VIDEO_SCRIPT.md
-*video_script*.md
-*VIDEO_SCRIPT*.md
-job_interview_video_script.md
 
-# ---- Project artifacts (all regenerable) ----
-# Trained checkpoints + TensorBoard logs. The full-precision best.pth is ~124 MB
-# (> GitHub's 100 MB limit) so it is NOT committed. Regenerate with
-# `python main.py --train`, then shrink it with
-# `python scripts/compress_checkpoint.py`.
-runs/
-*.pth
-*.pt
-*.ckpt
+# ---- Data: never committed ----
+# Datasets live outside the repo (PHASEQC_DATA, default ~/data/phase-contrast).
+# Their licences (CC BY-NC etc.) allow redistribution only with attribution and,
+# for some, only non-commercially, so raw images and annotations stay out of git.
+# These patterns are a second safety net in case anything is copied in.
+data/
+*.tif
+*.tiff
+*.zip
+livecell_coco_*.json
+anno_*.json
+instances_*.json
 
-# The pre-trained model and its ONNX export are attached to the GitHub release,
-# not committed: `python scripts/download_weights.py [--onnx]` fetches and
-# verifies them. Extra training runs (e.g. the ablation) go in runs_*/.
-models/*.onnx
-runs_*/
-docs/models/
-
-# Generated synthetic dataset (recreate with data/generate_synthetic.py)
-data/ground_truth/
-data/noisy_input/
-data/intermediate/
-data/test/
-data/real/
-# Keep the data/raw drop-in folder (and its note) but ignore images placed there
-data/raw/*
-!data/raw/README.txt
-
-# Inference outputs + reports
-results/
-results_cv/
-results_*/
-
-# Gradio cache / temp / flagged files
-.gradio/
-flagged/
-gradio_cached_examples/
+# ---- Outputs (regenerable) ----
+results*/
+runs*/
+models/
