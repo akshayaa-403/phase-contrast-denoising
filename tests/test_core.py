@@ -206,3 +206,15 @@ def test_load_dataset_from_tiny_coco(tmp_path, monkeypatch):
     assert s.mask[:10, :10].all() and not s.mask[10:, 10:].any()
     assert s.meta == {"cell_line": "HELA", "pixel_size_um": 0.5}
     assert s.load_image().shape == (20, 30)
+
+
+def test_tidy_size_rule_is_version_independent():
+    """Specks of exactly MIN_AREA_PX pixels go, one pixel more stays (any scikit-image)."""
+    from phaseqc.segment import MIN_AREA_PX, _tidy
+
+    mask = np.zeros((40, 80), bool)
+    mask[5, 5 : 5 + MIN_AREA_PX] = True  # exactly MIN_AREA_PX pixels
+    mask[20, 5 : 5 + MIN_AREA_PX + 1] = True  # one more
+    out = _tidy(mask)
+    assert not out[5].any()
+    assert out[20].sum() == MIN_AREA_PX + 1

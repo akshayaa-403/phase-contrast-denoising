@@ -21,6 +21,7 @@ everywhere.
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable
 from functools import lru_cache
 
@@ -35,10 +36,27 @@ _EPS = 1e-6
 MIN_AREA_PX = 30  # ~46 um^2 at the working scale: smaller than any cell, larger than dust specks
 
 
+# scikit-image 0.26 renamed the size arguments (max_size removes sizes <= max_size;
+# the old area_threshold / min_size removed sizes < the value). Python 3.10 only
+# gets the older releases, so pass the equivalent old argument there.
+_NEW_SIZE_API = "max_size" in inspect.signature(remove_small_objects).parameters
+
+
+def _drop_holes(mask: np.ndarray, max_size: int) -> np.ndarray:
+    if _NEW_SIZE_API:
+        return remove_small_holes(mask, max_size=max_size)
+    return remove_small_holes(mask, area_threshold=max_size + 1)
+
+
+def _drop_specks(mask: np.ndarray, max_size: int) -> np.ndarray:
+    if _NEW_SIZE_API:
+        return remove_small_objects(mask, max_size=max_size)
+    return remove_small_objects(mask, min_size=max_size + 1)
+
+
 def _tidy(mask: np.ndarray, min_area: int = MIN_AREA_PX) -> np.ndarray:
-    """Fill small holes and drop specks smaller than ``min_area`` pixels."""
-    mask = remove_small_holes(mask, max_size=min_area * 4)
-    return remove_small_objects(mask, max_size=min_area)
+    """Fill small holes and drop specks of at most ``min_area`` pixels."""
+    return _drop_specks(_drop_holes(mask, min_area * 4), min_area)
 
 
 def threshold(img: np.ndarray, smooth_sigma: float = 2.0) -> np.ndarray:
