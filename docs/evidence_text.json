@@ -1,0 +1,21 @@
+{
+  "lede": "Removing phase-contrast artifacts is not a general fix. On the microscope the tools were tuned for, it changes almost nothing. On a different microscope it can help a lot or hurt, depending on the tool. Calibrating the measurement tool did more for accuracy than cleaning the image, and the image-quality check had to compare frames within a run, because fixed limits did not carry over to another microscope.",
+  "findings": [
+    "Same instrument family (LIVECell test, 1,564 images): clean-up changes confluence error by 0.0 to 0.6 percentage points for every tool. The images are already well corrected and the tools are tuned to them.",
+    "Different microscope (Glioma C6): clean-up helps the tools that struggle most. Cellpose error on the harder set drops from 14.8 to 10.9 pp and calibrated local contrast from 12.4 to 7.1 pp, and Dice overlap rises with it, so the right pixels are being found.",
+    "Clean-up can also hurt. On the other Glioma set, raw Cellpose (3.6 pp) and raw calibrated local contrast (7.1 pp) get worse after clean-up (4.4 and 13.6 pp). For the simple threshold, confluence error improves while Dice falls from 0.52 to 0.36 and from 0.56 to 0.17: the total area gets closer to the truth while the wrong pixels are marked, so the errors cancel. A confluence number alone would have hidden this.",
+    "Calibrating one setting of the local-contrast tool (epsilon 0.06 to 0.03, chosen on LIVECell validation only) cut test error on LIVECell from 19.1 to 11.5 pp, a larger gain than any clean-up gave there.",
+    "Cell counts and growth: Cellpose undercounts dense A172 cultures by about 19% with or without clean-up. Doubling time, the number a lab acts on, still comes out within a median 6 to 8% of the value from the reference counts, because a constant undercount cancels in a growth rate. Clean-up changes count error by less than one percentage point on A172 and A549 and makes L929 slightly worse (12.2% to 14.2%).",
+    "Usability checks: fixed limits learned on LIVECell flagged every good Glioma image (41 of 41). Comparing each frame with the rest of its own run flagged none on either microscope while still catching most simulated defects (on LIVECell: 85 to 100% of defocus, 89 to 96% of lighting gradients, 87 to 93% of wash-out)."
+  ],
+  "limitations": [
+    "The usability checks are tested only on simulated defects; no public dataset of real labelled bad frames was found. The batch comparison assumes most frames of a run are good; a defect that affects every frame (for example a dirty condenser all day) will not stand out. Labs can use fixed limits calibrated on their own good images instead (phaseqc usability-calibrate).",
+    "The batch rule was first written on raw scores; testing showed that a wash-out could never be flagged in a varied batch because the scores cannot drop below zero. It was changed to log scores and re-tested on the same simulated defects, so those usability numbers are not fully held out.",
+    "The Glioma C6 pixel size (0.44 µm/px at 10x) is an estimate from the camera format, cross-checked against cell sizes; it is not published.",
+    "For the threshold tool on Glioma, a fix that limits restoration to cell regions was tried on the separate Glioma training split and did not help, so it was not adopted. The failure is reported as is.",
+    "Cellpose on LIVECell test was run on one crop per frame (391 images) to bound CPU time; the fast tools used all 1,564.",
+    "Counts and growth curves use every third time point of each well. L929 has single images, so no growth curve.",
+    "EVICAN was downloaded but not used: its images were resized by the authors, so the per-image scale needed for micrometre-based settings is unknown.",
+    "All results are from CPU runs of fixed, unretrained tools. Retraining a segmenter on a lab's own images may make clean-up unnecessary."
+  ]
+}

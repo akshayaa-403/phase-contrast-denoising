@@ -1,7 +1,8 @@
 """Command-line entry point: ``phaseqc <command>`` (or ``python -m phaseqc``).
 
 Commands for lab use: ``analyze`` (a folder of your images -> confluence,
-counts, usability, growth curves). Commands for the evaluation: ``eval``,
+counts, usability, growth curves) and ``usability-calibrate`` (fixed
+usability limits from your own good images). Commands for the evaluation: ``eval``,
 ``inspect``, ``tune``, ``counts``, ``usability-eval``, ``export-web``.
 """
 
@@ -47,7 +48,14 @@ def add_cleanup_args(p: argparse.ArgumentParser) -> None:
 def cmd_eval(a: argparse.Namespace) -> None:
     params = params_from_args(a)
     rows = evaluate(
-        a.datasets, a.segmenters, a.methods, params, root=a.data_root, limit=a.limit, workers=a.workers
+        a.datasets,
+        a.segmenters,
+        a.methods,
+        params,
+        root=a.data_root,
+        limit=a.limit,
+        workers=a.workers,
+        crop=a.crop,
     )
     summary = summarize(rows, n_boot=a.n_boot)
     out = write_results(rows, summary, a.out, params, sys.argv)
@@ -93,9 +101,10 @@ def cmd_analyze(a: argparse.Namespace) -> None:
         count=a.count,
         interval_h=a.interval_h,
         target_confluence_pct=a.target,
+        thresholds=_load_thresholds(a.thresholds),
     )
     out = write_analysis(r, a.out)
-    print(f"{r['n_images']} images ({r['n_usable']} usable) -> {out}")
+    print(f"{r['n_images']} images ({r['n_usable']} usable; {r['usability_mode']}) -> {out}")
     for row in r["images"]:
         flag = "" if row["usable"] else f"  [{row['problems']}]"
         extra = f"  cells={row['cell_count']}" if "cell_count" in row else ""
@@ -111,10 +120,33 @@ def cmd_analyze(a: argparse.Namespace) -> None:
         print(f"forecast: the fitted curve levels off below {g['target_confluence_pct']:.0f}%")
 
 
+def _load_thresholds(path: str | None):
+    if not path:
+        return None
+    from phaseqc.usability import UsabilityThresholds
+
+    return UsabilityThresholds(**json.loads(Path(path).read_text(encoding="utf-8")))
+
+
+def cmd_usability_calibrate(a: argparse.Namespace) -> None:
+    from phaseqc.analyze import list_images
+    from phaseqc.io import read_image
+    from phaseqc.usability import calibrate, scores
+
+    files = list_images(a.folder)
+    if len(files) < 5:
+        raise SystemExit("give at least 5 known-good images (20+ is better)")
+    rows = [scores(to_working_scale(read_image(f), a.pixel_size)) for f in files]
+    t = calibrate(rows)
+    Path(a.out).write_text(json.dumps(t.as_dict(), indent=2), encoding="utf-8")
+    print(f"thresholds from {len(rows)} images -> {a.out}")
+    print(json.dumps(t.as_dict(), indent=1))
+
+
 def cmd_counts(a: argparse.Namespace) -> None:
     from phaseqc.experiments import run_counts
 
-    s = run_counts(a.sources, params_from_args(a), a.out, root=a.data_root, workers=a.workers)
+    s = run_counts(a.sources, params_from_args(a), a.out, root=a.data_root, workers=a.workers, every=a.every)
     print(
         json.dumps(
             {k: {kk: vv for kk, vv in v.items() if kk != "growth"} for k, v in s["datasets"].items()},
@@ -128,6 +160,23 @@ def cmd_usability(a: argparse.Namespace) -> None:
 
     s = run_usability(a.out, root=a.data_root)
     print(json.dumps(s, indent=1))
+
+
+def cmd_export(a: argparse.Namespace) -> None:
+    from phaseqc.report import export
+
+    ev = export(a.results, a.web_out, a.text)
+    print(
+        f"evidence: {len(ev['confluence'])} confluence rows, {len(ev['counts'])} count rows -> {a.web_out} and docs/RESULTS.md"
+    )
+
+
+def cmd_calibrate(a: argparse.Namespace) -> None:
+    from phaseqc.tune import calibrate_local_contrast
+
+    r = calibrate_local_contrast(a.dataset, root=a.data_root, workers=a.workers, out_dir=a.out)
+    for inp, b in r["best"].items():
+        print(f"{inp}: sigma={b['sigma']} epsilon={b['epsilon']} -> {b['mean_abs_error_pp']:.2f} pp")
 
 
 def cmd_tune(a: argparse.Namespace) -> None:
@@ -152,6 +201,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     e.add_argument("--out", required=True)
     e.add_argument("--limit", type=int, default=None, help="only the first N images per dataset")
+    e.add_argument(
+        "--crop", type=int, default=None, choices=[1, 2, 3, 4], help="LIVECell: only this crop of each frame"
+    )
     e.add_argument("--workers", type=int, default=1)
     e.add_argument("--n-boot", type=int, default=2000)
     add_cleanup_args(e)
@@ -175,7 +227,12 @@ def build_parser() -> argparse.ArgumentParser:
     an.add_argument("folder")
     an.add_argument("--pixel-size", type=float, required=True, help="micrometres per pixel of your images")
     an.add_argument("--out", required=True)
-    an.add_argument("--segmenter", default="local_contrast", choices=list(SEGMENTERS))
+    an.add_argument("--segmenter", default="local_contrast_calibrated", choices=list(SEGMENTERS))
+    an.add_argument(
+        "--thresholds",
+        default=None,
+        help="usability thresholds JSON from usability-calibrate (default: compare frames within the folder)",
+    )
     an.add_argument("--count", action="store_true", help="also count cells with Cellpose (slower)")
     an.add_argument("--interval-h", type=float, default=None, help="hours between frames (else file times)")
     an.add_argument("--target", type=float, default=80.0, help="confluence %% to forecast")
@@ -186,12 +243,33 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--sources", nargs="+", default=["A172", "A549", "L929"], choices=["A172", "A549", "L929"])
     c.add_argument("--out", required=True)
     c.add_argument("--workers", type=int, default=6)
+    c.add_argument("--every", type=int, default=1, help="keep every Nth time point per well")
     add_cleanup_args(c)
     c.set_defaults(func=cmd_counts)
 
     u = sub.add_parser("usability-eval", help="calibrate usability thresholds and test on synthetic defects")
     u.add_argument("--out", required=True)
     u.set_defaults(func=cmd_usability)
+
+    uc = sub.add_parser(
+        "usability-calibrate", help="fixed usability thresholds from your own known-good images"
+    )
+    uc.add_argument("folder")
+    uc.add_argument("--pixel-size", type=float, required=True, help="micrometres per pixel of your images")
+    uc.add_argument("--out", default="usability_thresholds.json")
+    uc.set_defaults(func=cmd_usability_calibrate)
+
+    cal = sub.add_parser("calibrate", help="calibrate the local-contrast segmenter on the tuning split")
+    cal.add_argument("--dataset", default="livecell-val", choices=available_datasets())
+    cal.add_argument("--workers", type=int, default=8)
+    cal.add_argument("--out", default="results/calibration")
+    cal.set_defaults(func=cmd_calibrate)
+
+    x = sub.add_parser("export-web", help="collect results into web/data/evidence.json and docs/RESULTS.md")
+    x.add_argument("--results", default="results")
+    x.add_argument("--web-out", default="web/data/evidence.json")
+    x.add_argument("--text", default="docs/evidence_text.json")
+    x.set_defaults(func=cmd_export)
     return p
 
 

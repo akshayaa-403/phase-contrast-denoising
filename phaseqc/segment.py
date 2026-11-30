@@ -76,9 +76,29 @@ def cellpose(img: np.ndarray) -> np.ndarray:
     return cellpose_labels(img) > 0
 
 
-SEGMENTERS: dict[str, Callable[[np.ndarray], np.ndarray]] = {
+#: Local-contrast settings (sigma px, epsilon) calibrated on LIVECell validation
+#: (``phaseqc calibrate``), separately for raw input and for each clean-up, so
+#: each input is measured with the setting that suits it. Frozen before testing.
+CALIBRATED_LOCAL_CONTRAST: dict[str, tuple[float, float]] = {
+    # phaseqc calibrate, 2026-11-30: validation error 7.73 pp (raw) and 7.66 pp
+    # (restore), vs ~13.4-13.8 pp with the literature epsilon of 0.06.
+    "none": (1.4, 0.03),
+    "restore": (1.4, 0.03),
+}
+
+
+def local_contrast_calibrated(img: np.ndarray, method: str = "restore") -> np.ndarray:
+    """Local contrast with the threshold calibrated for this kind of input (``method`` = clean-up used)."""
+    sigma, epsilon = CALIBRATED_LOCAL_CONTRAST.get(method, CALIBRATED_LOCAL_CONTRAST["none"])
+    return local_contrast(img, sigma=sigma, epsilon=epsilon)
+
+
+SEGMENTERS: dict[str, Callable[..., np.ndarray]] = {
     "threshold": threshold,
     "local_contrast": local_contrast,
+    "local_contrast_calibrated": local_contrast_calibrated,
     "cellpose": cellpose,
 }
+#: Segmenters whose settings depend on which clean-up produced the input.
+METHOD_AWARE = frozenset({"local_contrast_calibrated"})
 FAST_SEGMENTERS = ("threshold", "local_contrast")

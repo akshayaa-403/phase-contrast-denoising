@@ -1,0 +1,25 @@
+{
+  "series": {
+    "files": [
+      "series_000h.png",
+      "series_008h.png",
+      "series_016h.png",
+      "series_024h.png",
+      "series_032h.png",
+      "series_040h.png",
+      "series_048h.png",
+      "series_056h.png",
+      "series_064h.png",
+      "series_072h.png"
+    ],
+    "pixel_size_um": 1.243,
+    "interval_h": 8
+  },
+  "halo": {
+    "files": [
+      "halo_glioma.png"
+    ],
+    "pixel_size_um": 0.88,
+    "interval_h": 0
+  }
+}

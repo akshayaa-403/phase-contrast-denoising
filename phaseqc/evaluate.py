@@ -26,7 +26,7 @@ from phaseqc.cleanup import CleanupParams, clean
 from phaseqc.datasets import Sample, load_dataset
 from phaseqc.metrics import cluster_bootstrap, confluence, dice
 from phaseqc.scale import mask_to_working_scale, to_working_scale
-from phaseqc.segment import SEGMENTERS
+from phaseqc.segment import METHOD_AWARE, SEGMENTERS
 
 RAW = "none"
 
@@ -43,7 +43,8 @@ def evaluate_sample(
     for method in methods:
         img = raw if method == RAW else clean(raw, dataclasses.replace(params, method=method))
         for seg_name in segmenters:
-            pred = SEGMENTERS[seg_name](img)
+            seg = SEGMENTERS[seg_name]
+            pred = seg(img, method=method) if seg_name in METHOD_AWARE else seg(img)
             pred_conf = confluence(pred)
             rows.append(
                 {
@@ -86,13 +87,21 @@ def evaluate(
     limit: int | None = None,
     names: set[str] | None = None,
     workers: int = 1,
+    crop: int | None = None,
 ) -> list[dict]:
-    """Evaluate every image of every dataset; returns per-image result rows."""
+    """Evaluate every image of every dataset; returns per-image result rows.
+
+    ``crop`` keeps only that LIVECell crop (1-4) of each frame: a quarter of the
+    images, still covering every cell type, well, position and time point.
+    """
     params = params or CleanupParams()
     methods = tuple(dict.fromkeys([RAW, *methods]))  # raw always first, no duplicates
     rows: list[dict] = []
     for ds in datasets:
-        jobs = [(s, tuple(segmenters), methods, params) for s in load_dataset(ds, root, limit, names)]
+        samples = load_dataset(ds, root, limit, names)
+        if crop is not None:
+            samples = (s for s in samples if s.meta.get("crop", crop) == crop)
+        jobs = [(s, tuple(segmenters), methods, params) for s in samples]
         if workers > 1:
             with ProcessPoolExecutor(max_workers=workers, initializer=_limit_threads) as pool:
                 for r in pool.map(_run_one, jobs, chunksize=2):

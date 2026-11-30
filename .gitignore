@@ -25,7 +25,7 @@ prompts/
 # Their licences (CC BY-NC etc.) allow redistribution only with attribution and,
 # for some, only non-commercially, so raw images and annotations stay out of git.
 # These patterns are a second safety net in case anything is copied in.
-data/
+/data/
 *.tif
 *.tiff
 *.zip
@@ -37,3 +37,10 @@ instances_*.json
 results*/
 runs*/
 models/
+
+# Regenerated test inputs (python scripts/make_parity_vectors.py, make_tiff_fixtures.py)
+web/tests/vectors.json
+web/tests/fixtures/
+
+# Local logs
+*.log

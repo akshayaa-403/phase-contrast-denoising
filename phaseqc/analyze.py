@@ -5,6 +5,10 @@ Cellpose cell count. For a time series: a logistic growth curve fitted to
 confluence and the forecast time to reach a target confluence (e.g. when to
 passage). Everything runs locally; nothing is uploaded.
 
+Usability: with 5 or more images, each image is compared with the rest of
+the folder (batch rule); pass ``thresholds`` (e.g. from ``phaseqc
+usability-calibrate`` on your own good images) to use fixed limits instead.
+
 Time stamps come from ``--interval-h`` (frames taken every N hours, in file
 name order) or, by default, from the files' modification times.
 """
@@ -24,8 +28,13 @@ from phaseqc.counts import fit_logistic, logistic, time_to_reach
 from phaseqc.io import IMAGE_SUFFIXES, read_image
 from phaseqc.metrics import confluence
 from phaseqc.scale import to_working_scale
-from phaseqc.segment import SEGMENTERS, cellpose_labels
-from phaseqc.usability import UsabilityThresholds, check
+from phaseqc.segment import METHOD_AWARE, SEGMENTERS, cellpose_labels
+from phaseqc.usability import MIN_BATCH, UsabilityThresholds, check_batch, scores, threshold_problems
+
+
+def _segment(name: str, img, method: str):
+    seg = SEGMENTERS[name]
+    return seg(img, method=method) if name in METHOD_AWARE else seg(img)
 
 
 def list_images(folder: str | Path) -> list[Path]:
@@ -36,7 +45,7 @@ def list_images(folder: str | Path) -> list[Path]:
 def analyze_folder(
     folder: str | Path,
     pixel_size_um: float,
-    segmenter: str = "local_contrast",
+    segmenter: str = "local_contrast_calibrated",
     params: CleanupParams | None = None,
     count: bool = False,
     interval_h: float | None = None,
@@ -52,18 +61,28 @@ def analyze_folder(
     else:
         mt = [p.stat().st_mtime for p in files]
         times = [(m - min(mt)) / 3600 for m in mt]
+    imgs = [to_working_scale(read_image(p), pixel_size_um) for p in files]
+    score_rows = [scores(img) for img in imgs]
+    if thresholds is not None:
+        mode = "fixed thresholds (yours)"
+        problems = [threshold_problems(s, thresholds) for s in score_rows]
+    elif len(imgs) >= MIN_BATCH:
+        mode = "batch comparison"
+        problems = check_batch(score_rows)
+    else:
+        mode = "fixed thresholds (LIVECell defaults; may not suit your microscope)"
+        problems = [threshold_problems(s, UsabilityThresholds()) for s in score_rows]
     rows = []
-    for path, t in zip(files, times, strict=True):
-        img = to_working_scale(read_image(path), pixel_size_um)
-        q = check(img, thresholds)
+    for path, t, img, sc, probs in zip(files, times, imgs, score_rows, problems, strict=True):
         cleaned = clean(img, params)
         row = {
             "file": path.name,
             "time_h": round(t, 3),
-            "usable": q["usable"],
-            "problems": "; ".join(q["problems"]),
-            "confluence_pct": round(100 * confluence(SEGMENTERS[segmenter](cleaned)), 2),
-            **{k: round(v, 5) for k, v in q.items() if isinstance(v, float)},
+            "usable": not probs,
+            "problems": "; ".join(probs),
+            "confluence_pct": round(100 * confluence(_segment(segmenter, cleaned, params.method)), 2),
+            "raw_confluence_pct": round(100 * confluence(_segment(segmenter, img, "none")), 2),
+            **{k: round(v, 5) for k, v in sc.items()},
         }
         if count:
             row["cell_count"] = int(cellpose_labels(cleaned).max())
@@ -97,6 +116,7 @@ def analyze_folder(
         "pixel_size_um": pixel_size_um,
         "segmenter": segmenter,
         "cleanup": asdict(params),
+        "usability_mode": mode,
         "n_images": len(rows),
         "n_usable": len(usable),
         "images": rows,
