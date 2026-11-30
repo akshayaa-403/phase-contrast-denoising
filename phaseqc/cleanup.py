@@ -80,7 +80,7 @@ class CleanupParams:
     """Scale of the halo / ring-leakage blur (dehalo: outer DoG width; restore: K's sigma)."""
     strength: float = 1.0
     """dehalo: fraction of the bright band removed."""
-    smoothness: float = 0.03
+    smoothness: float = 0.01
     """restore: weight of the smoothness prior (larger = smoother, more cautious thickness map)."""
     iterations: int = 20
     """restore: number of projected-gradient steps."""

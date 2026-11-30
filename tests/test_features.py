@@ -10,7 +10,7 @@ import pytest
 
 from phaseqc.analyze import analyze_folder
 from phaseqc.counts import doubling_time, fit_logistic, logistic, time_to_reach
-from phaseqc.usability import DEFECTS, UsabilityThresholds, calibrate, check, scores
+from phaseqc.usability import DEFECTS, UsabilityThresholds, calibrate, check, check_batch, scores
 
 
 def textured_image(seed: int = 0, size: int = 256) -> np.ndarray:
@@ -75,3 +75,36 @@ def test_analyze_folder(tmp_path):
     conf = [row["confluence_pct"] for row in r["images"]]
     assert conf[-1] > conf[0]
     assert [row["time_h"] for row in r["images"]] == [0, 4, 8, 12, 16, 20]
+
+
+def _score_row(sharp=0.5, uneven=0.01, clipped=0.0, dyn=0.3):
+    return {
+        "sharpness": sharp,
+        "illumination_unevenness": uneven,
+        "clipped_fraction": clipped,
+        "dynamic_range": dyn,
+    }
+
+
+def test_batch_rule_flags_only_outliers():
+    rng = np.random.default_rng(0)
+    rows = [_score_row(0.5 + rng.normal(0, 0.01), 0.01 + rng.normal(0, 5e-4)) for _ in range(10)]
+    assert all(not p for p in check_batch(rows))
+    rows[2] = _score_row(sharp=0.2)
+    rows[5] = _score_row(uneven=0.05)
+    probs = check_batch(rows)
+    assert probs[2] == ["out of focus"]
+    assert probs[5] == ["uneven illumination"]
+    assert sum(bool(p) for p in probs) == 2
+
+
+def test_batch_rule_is_scale_free():
+    """Same relative pattern, different microscope-specific levels: same flags."""
+    rows = [_score_row(0.5 + 0.01 * i) for i in range(8)] + [_score_row(0.2)]
+    scaled = [{**r, "sharpness": r["sharpness"] * 0.1} for r in rows]
+    assert check_batch(rows) == check_batch(scaled)
+
+
+def test_batch_rule_needs_enough_images():
+    with pytest.raises(ValueError):
+        check_batch([_score_row()] * 4)

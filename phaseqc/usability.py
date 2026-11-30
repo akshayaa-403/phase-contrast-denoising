@@ -19,11 +19,25 @@ score falls outside the range seen on good images:
     Spread of grey levels (1st-99th percentile). Very low means a washed-out
     or nearly blank frame.
 
-The flag thresholds are calibrated on images known to be good (the LIVECell
-validation split): a score is flagged if it is worse than the 0.5th
-percentile seen there (``calibrate``). They are therefore conservative and
-microscope-specific: recalibrate on a few good frames from your own system.
-The checks are validated only on *synthetic* defects (``phaseqc
+Two ways to decide what "outside the normal range" means:
+
+* **Batch comparison (default).** Each image is compared with the other images
+  of the same folder: a score is flagged when it is a clear outlier in the bad
+  direction (modified z-score beyond 3.5, the cut-off of Iglewicz & Hoaglin
+  1993, computed from the median and median absolute deviation). This needs no
+  setup and adapts to any microscope, because "normal" is learned from the run
+  itself. Scores are compared on a log scale: they are ratios (halving the
+  contrast is the same-size change whatever the starting level), and a score
+  bounded at zero could otherwise never look extreme in a varied batch. It cannot catch a problem that affects every image of the folder.
+* **Fixed thresholds.** A score is flagged if it is worse than the 0.5th
+  percentile seen on known-good images (``calibrate``). The defaults come from
+  LIVECell validation and do **not** transfer to other microscopes (they flag
+  every good Glioma C6 image), so calibrate on a few good frames from your own
+  system (``phaseqc usability-calibrate``).
+
+Clipping is always judged against an absolute limit (1% of pixels), because a
+saturated pixel carries no information whatever the rest of the batch looks
+like. The checks are validated only on *synthetic* defects (``phaseqc
 usability-eval``); no public dataset of real labelled defects was found.
 """
 
@@ -41,12 +55,16 @@ _EPS = 1e-6
 
 @dataclass(frozen=True)
 class UsabilityThresholds:
-    """A score worse than these is flagged. Defaults: calibrated on LIVECell validation."""
+    """A score worse than these is flagged.
 
-    min_sharpness: float = 0.02
-    max_illumination_unevenness: float = 0.08
+    Defaults: calibrated on LIVECell validation (``phaseqc usability-eval``,
+    570 images). Valid for that instrument only; see the module docstring.
+    """
+
+    min_sharpness: float = 0.359
+    max_illumination_unevenness: float = 0.0067
     max_clipped_fraction: float = 0.01
-    min_dynamic_range: float = 0.05
+    min_dynamic_range: float = 0.089
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -73,19 +91,73 @@ def scores(img: np.ndarray) -> dict[str, float]:
     }
 
 
-def check(img: np.ndarray, thresholds: UsabilityThresholds | None = None) -> dict:
-    """Scores plus a list of human-readable problems (empty = usable)."""
-    t = thresholds or UsabilityThresholds()
-    s = scores(img)
+#: Which direction is bad for each batch-compared score (+1: high is bad, -1: low is bad).
+BATCH_SCORES = {"sharpness": -1, "illumination_unevenness": 1, "dynamic_range": -1}
+BATCH_Z = 3.5  # modified z-score cut-off, Iglewicz & Hoaglin (1993)
+BATCH_LOG_FLOOR = 0.05  # MAD floor in log units (~5%), so a near-identical batch is not hair-trigger
+MIN_BATCH = 5
+PROBLEM_TEXT = {
+    "sharpness": "out of focus",
+    "illumination_unevenness": "uneven illumination",
+    "clipped_fraction": "over- or under-exposed",
+    "dynamic_range": "very low contrast",
+}
+
+
+def _log(x: float) -> float:
+    return float(np.log(max(x, _EPS)))
+
+
+def batch_reference(score_rows: list[dict[str, float]]) -> dict[str, tuple[float, float]]:
+    """Median and robust spread (MAD) of each log score across a batch of images."""
+    if len(score_rows) < MIN_BATCH:
+        raise ValueError(f"batch comparison needs at least {MIN_BATCH} images, got {len(score_rows)}")
+    ref = {}
+    for k in BATCH_SCORES:
+        v = np.array([_log(r[k]) for r in score_rows])
+        med = float(np.median(v))
+        mad = float(np.median(np.abs(v - med)))
+        ref[k] = (med, max(mad, BATCH_LOG_FLOOR))
+    return ref
+
+
+def batch_problems(
+    s: dict[str, float], ref: dict[str, tuple[float, float]], max_clipped_fraction: float = 0.01
+) -> list[str]:
+    """Problems of one image's scores ``s`` relative to a batch reference."""
+    problems = []
+    for k, sign in BATCH_SCORES.items():
+        med, mad = ref[k]
+        if sign * 0.6745 * (_log(s[k]) - med) / mad > BATCH_Z:
+            problems.append(PROBLEM_TEXT[k])
+    if s["clipped_fraction"] > max_clipped_fraction:
+        problems.append(PROBLEM_TEXT["clipped_fraction"])
+    return [p for p in PROBLEM_TEXT.values() if p in problems]
+
+
+def threshold_problems(s: dict[str, float], t: UsabilityThresholds) -> list[str]:
     problems = []
     if s["sharpness"] < t.min_sharpness:
-        problems.append("out of focus")
+        problems.append(PROBLEM_TEXT["sharpness"])
     if s["illumination_unevenness"] > t.max_illumination_unevenness:
-        problems.append("uneven illumination")
+        problems.append(PROBLEM_TEXT["illumination_unevenness"])
     if s["clipped_fraction"] > t.max_clipped_fraction:
-        problems.append("over- or under-exposed")
+        problems.append(PROBLEM_TEXT["clipped_fraction"])
     if s["dynamic_range"] < t.min_dynamic_range:
-        problems.append("very low contrast")
+        problems.append(PROBLEM_TEXT["dynamic_range"])
+    return problems
+
+
+def check_batch(score_rows: list[dict[str, float]]) -> list[list[str]]:
+    """Batch comparison for a whole folder: one problem list per image."""
+    ref = batch_reference(score_rows)
+    return [batch_problems(s, ref) for s in score_rows]
+
+
+def check(img: np.ndarray, thresholds: UsabilityThresholds | None = None) -> dict:
+    """Scores plus problems against fixed thresholds (empty = usable)."""
+    s = scores(img)
+    problems = threshold_problems(s, thresholds or UsabilityThresholds())
     return {**s, "usable": not problems, "problems": problems}
 
 

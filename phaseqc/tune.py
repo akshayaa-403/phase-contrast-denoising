@@ -60,3 +60,70 @@ def tune(
     result = {"dataset": dataset, "raw_mean_abs_error_pp": raw_score, "best": best, "grid": table}
     (out / "best.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     return result
+
+
+# ---------------------------------------------------------------- segmenter calibration
+
+LC_SIGMA_GRID = (1.4, 2.5, 4.0)
+LC_EPSILON_GRID = (0.01, 0.015, 0.02, 0.025, 0.03, 0.04, 0.06)
+CAL_INPUTS = ("none", "restore")
+
+
+def _calibration_rows(sample) -> list[dict]:
+    import cv2
+
+    from phaseqc.cleanup import clean
+    from phaseqc.metrics import confluence
+    from phaseqc.scale import mask_to_working_scale, to_working_scale
+    from phaseqc.segment import _tidy
+
+    px = float(sample.meta["pixel_size_um"])
+    raw = to_working_scale(sample.load_image(), px)
+    ref = confluence(mask_to_working_scale(sample.mask, px))
+    rows = []
+    for inp in CAL_INPUTS:
+        img = raw if inp == "none" else clean(raw, CleanupParams())
+        for sigma in LC_SIGMA_GRID:
+            mean = cv2.GaussianBlur(img, (0, 0), sigmaX=sigma)
+            mean_sq = cv2.GaussianBlur(img * img, (0, 0), sigmaX=sigma)
+            contrast = np.sqrt(np.maximum(mean_sq - mean * mean, 0.0)) / np.maximum(mean, 1e-6)
+            for eps in LC_EPSILON_GRID:
+                pred = confluence(_tidy(contrast > eps))
+                rows.append(
+                    {"input": inp, "sigma": sigma, "epsilon": eps, "abs_error_pp": 100 * abs(pred - ref)}
+                )
+    return rows
+
+
+def calibrate_local_contrast(
+    dataset: str = "livecell-val", root=None, workers: int = 8, out_dir="results/calibration"
+) -> dict:
+    """Choose local-contrast (sigma, epsilon) on the tuning split, separately for raw and restored input.
+
+    Separate choices keep the comparison fair: each input gets the setting that
+    suits it best, so a difference on the test sets is not an artefact of a
+    threshold that happens to favour one of them.
+    """
+    from concurrent.futures import ProcessPoolExecutor
+
+    from phaseqc.datasets import load_dataset
+
+    samples = list(load_dataset(dataset, root))
+    table: dict[tuple, list[float]] = {}
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        for rows in pool.map(_calibration_rows, samples, chunksize=4):
+            for r in rows:
+                table.setdefault((r["input"], r["sigma"], r["epsilon"]), []).append(r["abs_error_pp"])
+    grid = [
+        {"input": k[0], "sigma": k[1], "epsilon": k[2], "mean_abs_error_pp": float(np.mean(v))}
+        for k, v in sorted(table.items())
+    ]
+    best = {
+        inp: min((g for g in grid if g["input"] == inp), key=lambda g: g["mean_abs_error_pp"])
+        for inp in CAL_INPUTS
+    }
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    result = {"dataset": dataset, "n_images": len(samples), "best": best, "grid": grid}
+    (out / "best.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+    return result
