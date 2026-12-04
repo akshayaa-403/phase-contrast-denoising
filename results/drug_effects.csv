@@ -1,0 +1,6 @@
+drug,role,metric,predicted,design,n_pairs,log_ratio,ci_low,ci_high,fold_change,verdict
+isoproterenol,primary,beat_rate_bpm,up,paired,20,0.032480373976515674,-0.14590287005982636,0.17656186146228384,1.0330136189954768,not detected
+mavacamten,primary,amplitude,down,paired,20,-1.059361203769569,-1.2392033848038893,-0.8864293435435742,0.34667719569824834,confirmed
+mavacamten,secondary,peak_contraction_velocity,down,paired,20,-1.013939206191647,-1.1140847358249057,-0.9185611670916131,0.36278706806104544,confirmed
+endothelin-1,exploratory,beat_rate_bpm,-,paired,24,0.5059983954442376,0.31573728607002566,0.693809924879101,1.6586406733667198,exploratory
+endothelin-1,exploratory,amplitude,-,paired,25,-0.07816093220082845,-0.1506111330271007,-0.011732931289752451,0.9248155819599521,exploratory

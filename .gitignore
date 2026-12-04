@@ -18,29 +18,19 @@ Thumbs.db
 
 # ---- Project-internal notes (not part of the public repo) ----
 CLAUDE.md
-prompts/
+.claude/
 
-# ---- Data: never committed ----
-# Datasets live outside the repo (PHASEQC_DATA, default ~/data/phase-contrast).
-# Their licences (CC BY-NC etc.) allow redistribution only with attribution and,
-# for some, only non-commercially, so raw images and annotations stay out of git.
-# These patterns are a second safety net in case anything is copied in.
+# ---- Raw data: never committed ----
+# The SarcGraph-2DMB and Finsberg videos are CC BY 4.0 and public; they are downloaded by the
+# notebook, not redistributed here. Only the numbers measured from them (results/) are committed.
 /data/
+*.nd2
+*.7z
 *.tif
 *.tiff
+*.avi
+*.mp4
 *.zip
-livecell_coco_*.json
-anno_*.json
-instances_*.json
-
-# ---- Outputs (regenerable) ----
-results*/
-runs*/
-models/
-
-# Regenerated test inputs (python scripts/make_parity_vectors.py, make_tiff_fixtures.py)
-web/tests/vectors.json
-web/tests/fixtures/
 
 # Local logs
 *.log

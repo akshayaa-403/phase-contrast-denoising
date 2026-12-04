@@ -1,0 +1,2 @@
+n_beats,beat_rate_bpm,ibi_mean_s,ibi_sd_s,ibi_cv,rmssd_s,n_irregular_beats,irregular,n_complete_beats,amplitude,contraction_duration_s,time_to_peak_s,relaxation_time_s,peak_contraction_velocity,peak_relaxation_velocity,method,ms_per_frame,analysis_scale
+6,59.99004071568293,1.0001660156285652,0.0,0.0,0.0,0,False,6,2.198978871961117,0.46925647861082126,0.19850572569824348,0.2708468615242845,18.863497427012792,12.904172927537205,farneback,17.248204198934264,0.25048923679060664

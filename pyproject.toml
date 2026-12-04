@@ -3,31 +3,31 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "phaseqc"
-version = "0.1.0"
-description = "Phase-contrast culture QC: image usability, halo/illumination clean-up, confluence and cell counts, with an honest cross-microscope evaluation."
+name = "cardiomotion"
+version = "1.0.0"
+description = "Beat rate and contraction strength of human stem-cell-derived heart cells, measured from video with optical flow; validated on synthetic videos and a preregistered drug study."
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
 authors = [{ name = "akshayaa-403" }]
 dependencies = [
     "numpy>=1.24",
-    "opencv-python-headless>=4.8",
-    "scikit-image>=0.21",
     "scipy>=1.10",
-    "tifffile>=2023.0.0",
+    "opencv-python-headless>=4.8",
+    "pandas>=2.0",
 ]
 
 [project.optional-dependencies]
-# Cellpose 3.x keeps the cyto3 model (Cellpose 4 replaced it with a much heavier SAM-based one).
-cellpose = ["cellpose>=3.1,<4"]
+raft = ["torch>=2.0", "torchvision>=0.15"]
+formats = ["tifffile>=2023.0.0", "nd2>=0.10"]
+video = ["imageio>=2.31", "imageio-ffmpeg>=0.4", "matplotlib>=3.7"]
 dev = ["pytest>=7.4", "ruff>=0.4", "tifffile>=2023.0.0"]
 
 [project.scripts]
-phaseqc = "phaseqc.cli:main"
+cardiomotion = "cardiomotion.cli:main"
 
 [tool.setuptools]
-packages = ["phaseqc"]
+packages = ["cardiomotion"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -35,13 +35,13 @@ pythonpath = ["."]
 addopts = "-q"
 
 [tool.ruff]
-line-length = 110
+line-length = 130
 target-version = "py310"
-extend-exclude = [".venv", "web"]
+extend-exclude = [".venv", "notebooks"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]
-ignore = ["E501"]
+ignore = ["E501", "E741"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["phaseqc"]
+known-first-party = ["cardiomotion"]

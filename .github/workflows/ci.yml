@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  python:
+  test:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -32,28 +32,5 @@ jobs:
           pip install -e ".[dev]"
       - name: Lint
         run: ruff check . && ruff format --check .
-      - name: Unit tests (no datasets needed)
+      - name: Tests (no datasets or GPU needed)
         run: pytest
-
-  web:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-      - name: Install
-        run: pip install -e .
-      - name: Browser pipeline matches Python (fresh reference vectors)
-        run: |
-          python scripts/make_parity_vectors.py
-          node web/tests/parity.mjs
-      - name: Browser TIFF reader matches Python
-        run: |
-          pip install "tifffile>=2023" imagecodecs
-          python scripts/make_tiff_fixtures.py
-          node web/tests/tiff.mjs
