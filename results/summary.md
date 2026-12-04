@@ -1,4 +1,4 @@
-# CardioMotion results
+# Pulse Map results
 
 I built a tool that watches videos of human heart cells beating in a dish and measures how fast and how hard they squeeze, so you can see whether a drug weakens the heart, in human cells, before animal or human testing.
 

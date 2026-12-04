@@ -2,7 +2,7 @@
 
 import json
 
-from cardiomotion.config import ANALYSIS, FROZEN_SHA256, config_hash
+from pulsemap.config import ANALYSIS, FROZEN_SHA256, config_hash
 
 
 def test_settings_match_frozen_fingerprint():

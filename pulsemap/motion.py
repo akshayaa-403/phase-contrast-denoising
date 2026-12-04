@@ -174,7 +174,7 @@ def summarize(beats, cfg=ANALYSIS) -> dict:
 def analyze(frames, fps, method="farneback", flow=None, max_side=None, load_scale=1.0, cfg=ANALYSIS):
     """Full pipeline for one recording -> (summary dict, beats, trace dict).
 
-    ``load_scale`` is the shrink factor returned by :func:`cardiomotion.video.load_video`, so
+    ``load_scale`` is the shrink factor returned by :func:`pulsemap.video.load_video`, so
     amplitudes and velocities are reported in original-image pixels.
     """
     flow = flow or make_flow(method, cfg)

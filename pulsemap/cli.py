@@ -1,7 +1,7 @@
 """Command line.
 
-cardiomotion analyze VIDEO [--fps 30] [--method farneback|raft] [--arrows out.mp4]
-cardiomotion effects results/drug_movies.csv results/prereg/preregistration.json
+pulse-map analyze VIDEO [--fps 30] [--method farneback|raft] [--arrows out.mp4]
+pulse-map effects results/drug_movies.csv results/prereg/preregistration.json
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ def _effects(args) -> int:
 
 
 def main(argv=None) -> int:
-    p = argparse.ArgumentParser(prog="cardiomotion", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(prog="pulse-map", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("analyze", help="measure beats in one video")
     a.add_argument("video")

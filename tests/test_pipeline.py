@@ -4,8 +4,8 @@ import cv2
 import numpy as np
 import pytest
 
-from cardiomotion import analyze, load_video, make_flow
-from cardiomotion.synthetic import evaluate_synthetic, synth_video
+from pulsemap import analyze, load_video, make_flow
+from pulsemap.synthetic import evaluate_synthetic, synth_video
 
 
 @pytest.fixture(scope="module")

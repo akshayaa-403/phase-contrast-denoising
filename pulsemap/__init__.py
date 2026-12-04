@@ -1,4 +1,4 @@
-"""CardioMotion: beat rate and contraction strength of stem-cell-derived heart cells, from video."""
+"""Pulse Map: beat rate and contraction strength of stem-cell-derived heart cells, from video."""
 
 from .config import ANALYSIS, FROZEN_SHA256, config_hash
 from .flow import FarnebackFlow, RaftFlow, make_flow

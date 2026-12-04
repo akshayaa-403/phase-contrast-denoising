@@ -1,10 +1,10 @@
-# CardioMotion
+# Pulse Map
 
 [![CI](https://github.com/akshayaa-403/pulse-map/actions/workflows/ci.yml/badge.svg)](https://github.com/akshayaa-403/pulse-map/actions/workflows/ci.yml)
 
 **A tool that watches videos of human heart cells beating in a dish and measures how fast and how hard they squeeze, so a drug that weakens contraction can be seen in human cells before animal or human testing.**
 
-**Interactive results:** [akshayaa-403.github.io/pulse-map](https://akshayaa-403.github.io/pulse-map/) (or open [`site/index.html`](site/index.html) locally)
+**Interactive results:** [akshayaa-403.github.io/pulse-map](https://akshayaa-403.github.io/pulse-map/) (or open [`index.html`](index.html) locally)
 
 ## Result
 
@@ -32,13 +32,12 @@ On **108 synthetic videos with known truth**, each measured by both methods, the
 ## Repository
 
 ```
-cardiomotion/          the package: video reading, optical flow, trace + beats, synthetic videos, statistics, CLI
-notebooks/             cardiomotion.ipynb: the full Colab run (downloads, freeze, drug study, write-up)
+pulsemap/              the package: video reading, optical flow, trace + beats, synthetic videos, statistics, CLI
+notebooks/             pulse-map.ipynb: the full Colab run (downloads, freeze, drug study, write-up)
 results/               everything the run produced, committed unchanged (see results/README.md)
-site/                  the interactive results page (static; data.js is built from results/)
-scripts/               build_site_data.py: results/ -> site/data.js
+index.html, data.js    the results page, served by GitHub Pages from the repo root (data.js is built from results/)
+scripts/               build_site_data.py: results/ -> data.js
 tests/                 settings match the freeze; package == notebook; drug table reproduces; pipeline accuracy
-docs/VOTE.md           the design review that scoped the project (biotech, research, regulatory, engineering, lay reader)
 ```
 
 The notebook is the record of what ran. The package is the same code split into modules, and `tests/test_matches_notebook.py` executes the notebook's own function cells to check the two give identical numbers.
@@ -47,13 +46,13 @@ The notebook is the record of what ran. The package is the same code split into 
 
 ```bash
 pip install -e ".[formats,video]"     # add [raft] for the learned flow method (PyTorch)
-cardiomotion analyze my_video.avi --fps 30 --arrows arrows.mp4
-cardiomotion effects results/drug_movies.csv results/prereg/preregistration.json   # reproduces the table above
+pulse-map analyze my_video.avi --fps 30 --arrows arrows.mp4
+pulse-map effects results/drug_movies.csv results/prereg/preregistration.json   # reproduces the table above
 pytest                                # no datasets or GPU needed
-python scripts/build_site_data.py     # rebuild site/data.js after changing results/
+python scripts/build_site_data.py     # rebuild data.js after changing results/
 ```
 
-To rerun the study, open `notebooks/cardiomotion.ipynb` in Google Colab. It downloads the public data itself and checks every file against its checksum. The drug step refuses to run if the analysis settings differ from the frozen ones.
+To rerun the study, open `notebooks/pulse-map.ipynb` in Google Colab. It downloads the public data itself and checks every file against its checksum. The drug step refuses to run if the analysis settings differ from the frozen ones.
 
 ## Limits
 

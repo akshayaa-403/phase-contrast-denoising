@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from cardiomotion.stats import bland_altman, bootstrap_ci, drug_effects, experiment_of, icc_a1, verdict
+from pulsemap.stats import bland_altman, bootstrap_ci, drug_effects, experiment_of, icc_a1, verdict
 
 
 def test_experiment_is_parsed_from_archive_names():

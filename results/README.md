@@ -1,6 +1,6 @@
 # Results of the Colab run
 
-Everything here was produced by [`notebooks/cardiomotion.ipynb`](../notebooks/cardiomotion.ipynb) on Google Colab (2026-12-04) and is committed unchanged. The page in [`site/`](../site) and the tests are built from these files.
+Everything here was produced by [`notebooks/pulse-map.ipynb`](../notebooks/pulse-map.ipynb) on Google Colab (2026-12-04) and is committed unchanged. The page ([`index.html`](../index.html)) and the tests are built from these files.
 
 | File | What it is |
 |---|---|
@@ -21,5 +21,5 @@ Everything here was produced by [`notebooks/cardiomotion.ipynb`](../notebooks/ca
 Recompute the drug-effect table from the per-movie rows:
 
 ```bash
-cardiomotion effects results/drug_movies.csv results/prereg/preregistration.json
+pulse-map effects results/drug_movies.csv results/prereg/preregistration.json
 ```

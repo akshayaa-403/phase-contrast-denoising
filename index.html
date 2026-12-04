@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pulse Map: heart-cell contraction from video</title>
+<style>
+:root {
+  --ink: #1a1d23; --ink-2: #5b6270; --ink-3: #8a909c; --line: #e4e6ea; --soft: #f6f7f9;
+  --s1: #1f77b4; --good: #1b7f4b; --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html { color-scheme: light; }
+body { margin: 0; background: #fff; color: var(--ink); font: 16px/1.6 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 920px; margin: 0 auto; padding: 56px 24px 72px; }
+a { color: var(--s1); text-decoration: none; } a:hover { text-decoration: underline; }
+header { text-align: center; margin-bottom: 48px; }
+h1 { margin: 0; font-size: 40px; letter-spacing: -0.02em; font-weight: 700; }
+.sub { margin: 8px auto 0; max-width: 600px; color: var(--ink-2); font-size: 17px; }
+.links { margin-top: 18px; display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+.links a { border: 1px solid var(--line); border-radius: 999px; padding: 5px 16px; font-size: 14px; color: var(--ink); }
+.links a:hover { background: var(--soft); text-decoration: none; }
+section { margin-top: 56px; }
+h2 { font-size: 22px; margin: 0 0 4px; letter-spacing: -0.01em; }
+.lead { margin: 0 0 18px; color: var(--ink-2); }
+.cap { margin-top: 10px; font-size: 14px; color: var(--ink-2); }
+.cap b { color: var(--ink); }
+
+.demo { display: grid; grid-template-columns: 300px 1fr; gap: 24px; align-items: center; }
+@media (max-width: 760px) { .demo { grid-template-columns: 1fr; } }
+canvas { width: 100%; aspect-ratio: 1; border-radius: 10px; background: #000; display: block; cursor: pointer; }
+
+.tabs { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; padding: 2px; gap: 2px; }
+.tabs button { border: 0; background: none; padding: 5px 12px; border-radius: 6px; font: inherit; font-size: 14px; color: var(--ink-2); cursor: pointer; }
+.tabs button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 600; }
+.tabs button:focus-visible, tr:focus-visible, g:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
+.bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; height: auto; }
+.result { margin-top: 6px; font-size: 15px; }
+.result .n { font-family: var(--mono); font-weight: 600; }
+
+table { width: 100%; border-collapse: collapse; font-size: 15px; }
+th { text-align: left; font-weight: 600; font-size: 13px; color: var(--ink-2); padding: 8px 10px; border-bottom: 1px solid var(--ink); }
+td { padding: 10px; border-bottom: 1px solid var(--line); }
+td.n { font-family: var(--mono); font-size: 14px; white-space: nowrap; }
+tbody tr[data-drug] { cursor: pointer; } tbody tr[data-drug]:hover { background: var(--soft); }
+tr.sel { background: var(--soft); }
+.ok { color: var(--good); font-weight: 600; } .no { color: var(--ink-2); }
+.wrapx { overflow-x: auto; }
+
+ul.lim { margin: 0; padding-left: 20px; color: var(--ink-2); } ul.lim li { margin: 4px 0; }
+footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 13px; color: var(--ink-3); }
+
+.tip { position: absolute; pointer-events: none; background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; font: 12.5px var(--mono); box-shadow: 0 4px 14px rgba(0,0,0,0.08); opacity: 0; white-space: nowrap; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Pulse Map</h1>
+  <p class="sub">Measuring how fast and how hard human stem-cell heart tissue contracts, from ordinary microscope video.</p>
+  <div class="links">
+    <a href="https://github.com/akshayaa-403/pulse-map">Code</a>
+    <a href="https://github.com/akshayaa-403/pulse-map/blob/main/notebooks/pulse-map.ipynb">Notebook</a>
+    <a href="https://doi.org/10.7910/DVN/GHMKWJ">Data</a>
+  </div>
+</header>
+
+<section>
+  <h2>How it measures a beat</h2>
+  <p class="lead">Optical flow tracks how far each part of the tissue moves; peaks in that motion are beats.</p>
+  <div class="demo">
+    <canvas id="viewer" width="480" height="480" aria-label="Synthetic beating tissue with optical-flow arrows. Click to pause."></canvas>
+    <div>
+      <div class="bar">
+        <div class="tabs" role="group" aria-label="Video">
+          <button type="button" data-clip="0" aria-pressed="true">Regular rhythm</button>
+          <button type="button" data-clip="1" aria-pressed="false">Extra beats + drift</button>
+        </div>
+      </div>
+      <div class="chart" id="trace"></div>
+      <p class="cap" id="traceCap"></p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Drug response, tissue by tissue</h2>
+  <p class="lead">Each line is one tissue, before and after the drug.</p>
+  <div class="bar">
+    <div class="tabs" role="group" aria-label="Drug" id="drugTabs"></div>
+    <div class="tabs" role="group" aria-label="Measure" id="metricTabs"></div>
+  </div>
+  <div class="chart" id="pairs"></div>
+  <p class="result" id="pairResult"></p>
+</section>
+
+<section>
+  <h2>Predictions, written down before seeing the data</h2>
+  <p class="lead" id="preregLead"></p>
+  <div class="wrapx"><table>
+    <thead><tr><th>Drug</th><th>Predicted</th><th>Tissues</th><th>Change (95% CI)</th><th>Result</th></tr></thead>
+    <tbody id="tbody"></tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>Accuracy against known motion</h2>
+  <p class="lead">108 synthetic videos where the true motion is known, measured by a classical and a learned method.</p>
+  <div class="wrapx"><table>
+    <thead><tr><th></th><th>Farnebäck (classical)</th><th>RAFT-small (learned)</th></tr></thead>
+    <tbody id="acc"></tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>Limits</h2>
+  <ul class="lim">
+    <li>A supporting in vitro readout (ICH S7B Q&amp;A 2.3), not a safety prediction for people.</li>
+    <li>Isoproterenol: about 5 beats per recording, and a few noisy baselines hide the rate increase.</li>
+    <li>Arrhythmia detection is tested on synthetic rhythms only; no public videos of proarrhythmic drugs.</li>
+  </ul>
+</section>
+
+<footer id="foot"></footer>
+</main>
+
+<script src="data.js"></script>
+<script>
+"use strict";
+const D = window.PULSEMAP;
+const $ = (s) => document.querySelector(s);
+const NS = "http://www.w3.org/2000/svg";
+const C = { s1: "#1f77b4", truth: "#8a909c", grid: "#eef0f3", axis: "#c9cdd4", ink2: "#5b6270" };
+const DRUGS = {
+  mavacamten: { name: "Mavacamten", metric: "amplitude" },
+  isoproterenol: { name: "Isoproterenol", metric: "beat_rate_bpm" },
+  "endothelin-1": { name: "Endothelin-1", metric: "beat_rate_bpm" },
+};
+const METRICS = {
+  amplitude: { label: "Amplitude", unit: "px", dp: 2 },
+  peak_contraction_velocity: { label: "Velocity", unit: "px/s", dp: 1 },
+  beat_rate_bpm: { label: "Beat rate", unit: "bpm", dp: 1 },
+};
+const S = { clip: 0, frame: 0, drug: "mavacamten", metric: "amplitude", last: 0, playing: !matchMedia("(prefers-reduced-motion: reduce)").matches };
+
+function el(tag, attrs = {}, parent) {
+  const svg = ["svg", "g", "line", "path", "circle", "rect", "text"].includes(tag);
+  const e = svg ? document.createElementNS(NS, tag) : document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) k === "text" ? (e.textContent = v) : e.setAttribute(k, v);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+const fmt = (v, dp = 2) => (v == null || !isFinite(v) ? "–" : Number(v).toFixed(dp));
+const pct = (f) => { const p = (f - 1) * 100; return (p >= 0 ? "+" : "−") + Math.abs(p).toFixed(0) + "%"; };
+function ticks(hi, n = 4) {
+  const mag = Math.pow(10, Math.floor(Math.log10(hi / n)));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => hi / s <= n);
+  const out = []; for (let t = 0; t <= Math.ceil(hi / step - 1e-9) * step + 1e-9; t += step) out.push(+t.toFixed(10));
+  return out;
+}
+function tipFor(box) {
+  const t = el("div", { class: "tip" }, box);
+  return { show(txt, x, y) { t.textContent = txt; t.style.opacity = 1; t.style.left = Math.max(0, Math.min(x + 10, box.clientWidth - t.offsetWidth)) + "px"; t.style.top = Math.max(0, y) + "px"; }, hide() { t.style.opacity = 0; } };
+}
+function axes(svg, W, H, m, yt, y, label) {
+  for (const t of yt) {
+    el("line", { x1: m.l, x2: W - m.r, y1: y(t), y2: y(t), stroke: t ? C.grid : C.axis }, svg);
+    el("text", { x: m.l - 8, y: y(t) + 4, "text-anchor": "end", "font-size": 12, fill: C.ink2, text: t }, svg);
+  }
+  el("text", { x: m.l - 30, y: m.t - 10, "font-size": 12, fill: C.ink2, text: label }, svg);
+}
+
+// ---- demo video + trace
+const canvas = $("#viewer"), ctx = canvas.getContext("2d");
+const sprites = D.demos.map((d) => { const im = new Image(); im.src = d.sprite; im.onload = drawFrame; return im; });
+let cursor = null, xOf = null;
+function drawFrame() {
+  const c = D.demos[S.clip], im = sprites[S.clip], N = canvas.width, k = N / c.width;
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, N, N);
+  if (im.complete && im.naturalWidth) ctx.drawImage(im, (S.frame % c.cols) * c.width, Math.floor(S.frame / c.cols) * c.height, c.width, c.height, 0, 0, N, N);
+  const a = c.arrows[S.frame]; let i = 0;
+  ctx.strokeStyle = ctx.fillStyle = "#ffd23f"; ctx.lineWidth = 1.8; ctx.lineCap = "round";
+  for (const y of c.grid.ys) for (const x of c.grid.xs) {
+    const [dx, dy] = a[i++], len = Math.hypot(dx, dy);
+    if (len < 0.1) continue;
+    const x0 = (x + 0.5) * k, y0 = (y + 0.5) * k, x1 = x0 + dx * 6 * k, y1 = y0 + dy * 6 * k, ang = Math.atan2(y1 - y0, x1 - x0), h = Math.min(6, 2.5 + len * 2);
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x1 - h * Math.cos(ang - 0.5), y1 - h * Math.sin(ang - 0.5)); ctx.lineTo(x1 - h * Math.cos(ang + 0.5), y1 - h * Math.sin(ang + 0.5)); ctx.fill();
+  }
+  if (cursor) { const x = xOf(S.frame / c.fps); cursor.setAttribute("x1", x); cursor.setAttribute("x2", x); }
+}
+function drawTrace() {
+  const c = D.demos[S.clip], box = $("#trace"); box.replaceChildren();
+  const tip = tipFor(box), W = 560, H = 230, m = { l: 36, r: 8, t: 40, b: 26 }, n = c.measured.length, T = (n - 1) / c.fps;
+  const yt = ticks(Math.max(...c.measured, ...c.truth)), ymax = yt[yt.length - 1];
+  const x = (t) => m.l + (t / T) * (W - m.l - m.r), y = (v) => H - m.b - (v / ymax) * (H - m.t - m.b);
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Measured and true displacement over time" }, box);
+  axes(svg, W, H, m, yt, y, "displacement (px)");
+  for (let t = 0; t <= T + 1e-9; t += 2) el("text", { x: x(t), y: H - 6, "text-anchor": "middle", "font-size": 12, fill: C.ink2, text: t + " s" }, svg);
+  const path = (arr) => arr.map((v, i) => `${i ? "L" : "M"}${x(i / c.fps).toFixed(1)},${y(v).toFixed(1)}`).join("");
+  el("path", { d: path(c.truth), fill: "none", stroke: C.truth, "stroke-width": 1.5, "stroke-dasharray": "4 3" }, svg);
+  el("path", { d: path(c.measured), fill: "none", stroke: C.s1, "stroke-width": 2, "stroke-linejoin": "round" }, svg);
+  for (const b of c.beats) el("circle", { cx: x(b.peak_s), cy: y(c.measured[Math.round(b.peak_s * c.fps)]), r: 4, fill: C.s1, stroke: "#fff", "stroke-width": 2 }, svg);
+  const lx = W - m.r - 170;
+  el("line", { x1: lx, x2: lx + 18, y1: 14, y2: 14, stroke: C.s1, "stroke-width": 2 }, svg); el("text", { x: lx + 24, y: 18, "font-size": 12, fill: C.ink2, text: "measured" }, svg);
+  el("line", { x1: lx + 100, x2: lx + 118, y1: 14, y2: 14, stroke: C.truth, "stroke-width": 1.5, "stroke-dasharray": "4 3" }, svg); el("text", { x: lx + 124, y: 18, "font-size": 12, fill: C.ink2, text: "true" }, svg);
+  cursor = el("line", { y1: m.t, y2: H - m.b, stroke: "#1a1d23", opacity: 0.35 }, svg); xOf = x;
+  const hit = el("rect", { x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b, fill: "transparent", style: "cursor:pointer" }, svg);
+  const idx = (ev) => { const r = svg.getBoundingClientRect(); return Math.max(0, Math.min(n - 1, Math.round((((ev.clientX - r.left) * (W / r.width) - m.l) / (W - m.l - m.r)) * T * c.fps))); };
+  hit.addEventListener("pointermove", (ev) => { const i = idx(ev), s = svg.getBoundingClientRect().width / W; tip.show(`${(i / c.fps).toFixed(2)} s · measured ${fmt(c.measured[i])} · true ${fmt(c.truth[i])} px`, x(i / c.fps) * s, 0); });
+  hit.addEventListener("pointerleave", () => tip.hide());
+  hit.addEventListener("click", (ev) => { S.frame = idx(ev); drawFrame(); });
+  const sm = c.summary, sc = c.score, cap = $("#traceCap"); cap.replaceChildren();
+  el("b", { text: `${sm.n_beats} of ${c.true_peaks_s.length} beats found` }, cap);
+  cap.append(`, amplitude within ${fmt(sc.amplitude_error_pct, 0)}% of the true motion. Synthetic video; click the trace to jump to a frame.`);
+  drawFrame();
+}
+document.querySelectorAll("[data-clip]").forEach((b) => b.addEventListener("click", () => {
+  S.clip = +b.dataset.clip; S.frame = 0;
+  document.querySelectorAll("[data-clip]").forEach((o) => o.setAttribute("aria-pressed", o === b));
+  drawTrace();
+}));
+canvas.addEventListener("click", () => { S.playing = !S.playing; });
+function loop(ts) {
+  const c = D.demos[S.clip];
+  if (S.playing && ts - S.last >= 1000 / c.fps) { S.last = ts; S.frame = (S.frame + 1) % c.frames; drawFrame(); }
+  requestAnimationFrame(loop);
+}
+
+// ---- per-tissue chart
+const effect = (drug, metric) => D.effects.find((e) => e.drug === drug && e.metric === metric);
+function tabs(box, items, current, onPick) {
+  box.replaceChildren();
+  for (const [k, label] of items) el("button", { type: "button", "aria-pressed": k === current, text: label }, box).addEventListener("click", () => onPick(k));
+}
+function drawPairs() {
+  tabs($("#drugTabs"), Object.entries(DRUGS).map(([k, v]) => [k, v.name]), S.drug, (k) => setDrug(k));
+  tabs($("#metricTabs"), Object.entries(METRICS).map(([k, v]) => [k, v.label]), S.metric, (k) => { S.metric = k; drawPairs(); });
+  const meta = METRICS[S.metric], name = DRUGS[S.drug].name;
+  const rows = D.drugs[S.drug].pairs.map((p) => ({ id: p.pair, b: p.baseline[S.metric], d: p.drug[S.metric] })).filter((r) => r.b != null && r.d != null);
+  const box = $("#pairs"); box.replaceChildren();
+  const tip = tipFor(box), W = 880, H = 320, m = { l: 48, r: 48, t: 32, b: 32 };
+  const yt = ticks(Math.max(...rows.flatMap((r) => [r.b, r.d]))), ymax = yt[yt.length - 1];
+  const y = (v) => H - m.b - (v / ymax) * (H - m.t - m.b), xb = 280, xd = W - 280;
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${meta.label}, baseline vs ${name}, one line per tissue` }, box);
+  axes(svg, W, H, m, yt, y, `${meta.label} (${meta.unit})`);
+  el("text", { x: xb, y: H - 8, "text-anchor": "middle", "font-size": 13, fill: C.ink2, text: "Baseline" }, svg);
+  el("text", { x: xd, y: H - 8, "text-anchor": "middle", "font-size": 13, fill: C.ink2, text: name }, svg);
+  const gs = [];
+  for (const r of rows) {
+    const g = el("g", { tabindex: 0, "aria-label": `tissue ${r.id}: ${fmt(r.b, meta.dp)} to ${fmt(r.d, meta.dp)} ${meta.unit}` }, svg);
+    el("line", { x1: xb, x2: xd, y1: y(r.b), y2: y(r.d), stroke: C.s1, "stroke-width": 2, opacity: 0.45 }, g);
+    for (const [cx, v] of [[xb, r.b], [xd, r.d]]) el("circle", { cx, cy: y(v), r: 4, fill: C.s1, stroke: "#fff", "stroke-width": 2 }, g);
+    el("line", { x1: xb, x2: xd, y1: y(r.b), y2: y(r.d), stroke: "transparent", "stroke-width": 14 }, g);
+    gs.push(g);
+    const on = () => { gs.forEach((o) => o.setAttribute("opacity", o === g ? 1 : 0.15)); const s = svg.getBoundingClientRect().width / W; tip.show(`${fmt(r.b, meta.dp)} → ${fmt(r.d, meta.dp)} ${meta.unit} (${pct(r.d / r.b)})`, ((xb + xd) / 2) * s, Math.min(y(r.b), y(r.d)) * s - 28); };
+    const off = () => { gs.forEach((o) => o.setAttribute("opacity", 1)); tip.hide(); };
+    g.addEventListener("pointerenter", on); g.addEventListener("pointerleave", off); g.addEventListener("focus", on); g.addEventListener("blur", off);
+  }
+  const e = effect(S.drug, S.metric), down = rows.filter((r) => r.d < r.b).length, res = $("#pairResult");
+  res.replaceChildren();
+  if (e) {
+    el("span", { class: "n", text: `${pct(e.fold_change)} (${pct(Math.exp(e.ci_low))} to ${pct(Math.exp(e.ci_high))})` }, res);
+    res.append(` across ${e.n_pairs} tissues · ${down} down, ${rows.length - down} up · `);
+    el("span", { class: e.verdict === "confirmed" ? "ok" : "no", text: e.verdict === "confirmed" ? "prediction confirmed" : e.verdict === "not detected" ? "not detected" : "no prediction made" }, res);
+  } else res.append(`${down} of ${rows.length} tissues down, ${rows.length - down} up. Not a pre-registered test.`);
+  document.querySelectorAll("#tbody tr[data-drug]").forEach((tr) => tr.classList.toggle("sel", tr.dataset.drug === S.drug && tr.dataset.metric === S.metric));
+}
+function setDrug(d, metric) { S.drug = d; S.metric = metric || DRUGS[d].metric; drawPairs(); }
+
+// ---- tables + footer
+function drawTables() {
+  const tb = $("#tbody");
+  for (const e of D.effects) {
+    const tr = el("tr", { "data-drug": e.drug, "data-metric": e.metric, tabindex: 0 }, tb);
+    el("td", { text: DRUGS[e.drug].name }, tr);
+    el("td", { text: e.predicted === "-" ? "none (exploratory)" : `${METRICS[e.metric].label.toLowerCase()} ${e.predicted === "up" ? "↑" : "↓"}` }, tr);
+    el("td", { class: "n", text: e.n_pairs }, tr);
+    el("td", { class: "n", text: `${METRICS[e.metric].label.toLowerCase()} ${pct(e.fold_change)} (${pct(Math.exp(e.ci_low))} to ${pct(Math.exp(e.ci_high))})` }, tr);
+    el("td", { class: e.verdict === "confirmed" ? "ok" : "no", text: e.verdict === "confirmed" ? "✓ confirmed" : e.verdict }, tr);
+    const pick = () => { setDrug(e.drug, e.metric); $("#pairs").scrollIntoView({ behavior: "smooth", block: "center" }); };
+    tr.addEventListener("click", pick);
+    tr.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(); } });
+  }
+  const o = D.synthetic.overall, fb = o.find((r) => r.method === "farneback"), rf = o.find((r) => r.method === "raft");
+  const rows = [["Beats found", (r) => fmt(r.beat_f1 * 100, 0) + "%"], ["Amplitude error", (r) => fmt(r.amplitude_error_pct, 0) + "%"], ["Contraction duration error", (r) => fmt(r.cd_error_ms, 0) + " ms"], ["Time per frame", (r) => fmt(r.ms_per_frame, 0) + " ms"]];
+  for (const [label, f] of rows) { const tr = el("tr", {}, $("#acc")); el("td", { text: label }, tr); el("td", { class: "n", text: f(fb) }, tr); el("td", { class: "n", text: f(rf) }, tr); }
+  const p = D.prereg, foot = $("#foot");
+  $("#preregLead").textContent = `Predictions and settings were frozen on ${p.frozen_utc.slice(0, 10)}, before any drug video was downloaded. Click a row to plot it.`;
+  foot.append(`${D.drugs._counts.movies} movies from `);
+  el("a", { href: "https://doi.org/10.7910/DVN/GHMKWJ", text: "SarcGraph-2DMB" }, foot);
+  foot.append(" (CC BY 4.0) · brightfield check on ");
+  el("a", { href: "https://zenodo.org/records/13929568", text: "Finsberg et al. 2024" }, foot);
+  foot.append(` · settings ${p.version}, SHA-256 ${p.sha256.slice(0, 12)}…`);
+}
+
+drawTables(); drawTrace(); drawPairs();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

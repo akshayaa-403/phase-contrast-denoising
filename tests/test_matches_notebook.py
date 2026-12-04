@@ -11,8 +11,8 @@ import types
 import numpy as np
 import pytest
 
-import cardiomotion.synthetic as pkg_synth
-from cardiomotion import make_flow
+import pulsemap.synthetic as pkg_synth
+from pulsemap import make_flow
 
 PRELUDE = """
 import os, io, json, time, math, hashlib, datetime
@@ -78,6 +78,6 @@ def test_same_numbers_as_notebook(nb, kw):
 
 
 def test_same_settings_as_notebook(nb):
-    from cardiomotion.config import ANALYSIS
+    from pulsemap.config import ANALYSIS
 
     assert nb["ANALYSIS"] == ANALYSIS
